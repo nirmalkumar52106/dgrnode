@@ -4015,6 +4015,9 @@ app.patch(
 );
 
 
+app.use("/api/college",  require("./routes/collegePortal"));
+
+
 
 
 app.listen(5000, () => {
