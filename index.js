@@ -86,6 +86,91 @@ const uploadVideos = multer({
   },
 });
 
+
+
+app.post(
+  "/api/recorded-classes/create",
+  verifyAdminOrStaff,
+  async (req, res) => {
+    try {
+      const {
+        batchId,
+        title,
+        description,
+        module,
+        topic,
+        order,
+        videoUrl,
+        cloudinaryPublicId,
+        duration,
+        isPublished
+      } = req.body;
+
+      // Validate required fields
+      if (
+        !batchId ||
+        !title ||
+        !videoUrl ||
+        !cloudinaryPublicId
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Batch, title and video details are required"
+        });
+      }
+
+      // Validate batch ID
+      if (!mongoose.Types.ObjectId.isValid(batchId)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid batch ID"
+        });
+      }
+
+      // Check batch exists
+      const batch = await Batch.findById(batchId);
+
+      if (!batch) {
+        return res.status(404).json({
+          success: false,
+          message: "Batch not found"
+        });
+      }
+
+      // Save recorded class in MongoDB
+      const recordedClass = await RecordedClass.create({
+        title: title.trim(),
+        description: description || "",
+        batchId: batch._id,
+        course: batch.course,
+        module: module || "",
+        topic: topic || "",
+        videoUrl,
+        cloudinaryPublicId,
+        duration: Number(duration) || 0,
+        thumbnail: "",
+        order: Number(order) || 0,
+        isPublished: isPublished !== false
+      });
+
+      return res.status(201).json({
+        success: true,
+        message: "Recorded class created successfully",
+        data: recordedClass
+      });
+
+    } catch (error) {
+      console.error("Recorded Class Create Error:", error);
+
+      return res.status(500).json({
+        success: false,
+        message: error.message
+      });
+    }
+  }
+);
+
+
 app.post(
   "/api/recorded-classes/upload",
   verifyAdminOrStaff,
