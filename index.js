@@ -316,6 +316,42 @@ app.get(
 );
 
 
+app.post(
+  "/api/recorded-classes/upload-signature",
+  verifyAdminOrStaff,
+  async (req, res) => {
+    try {
+      const timestamp = Math.round(Date.now() / 1000);
+
+      const params = {
+        timestamp,
+        folder: "jdb-recorded-classes",
+        resource_type: "video"
+      };
+
+      const signature =
+        Cloudinary.utils.api_sign_request(
+          params,
+          "Oaj50qXAeArtlUFA9aQCB6fcPLo"
+        );
+
+      res.json({
+        success: true,
+        timestamp,
+        signature,
+        cloudName: "dkq9lkfkr",
+        apiKey: "568332969428178",
+        folder: params.folder
+      });
+    } catch (error) {
+      res.status(500).json({
+        success: false,
+        message: error.message
+      });
+    }
+  }
+);
+
 app.get(
   "/api/recorded-classes/student",
   studentAuth,
