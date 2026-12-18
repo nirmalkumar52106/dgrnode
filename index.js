@@ -57,6 +57,701 @@ const transporter = nodemailer.createTransport({
   },
 });
 
+const multer = require("multer");
+const mongoose = require("mongoose");
+const Cloudinary = require("./config/cloud");
+
+const uploadRecordedClassToCloudinary =
+  require("./config/recordedClassUpload");
+
+const studentAuth = require("./middlewares/studentAuth");
+
+const RecordedClass = require("./schemas/RecordedClass");
+const ClassProgress = require("./schemas/ClassProgress");
+
+const uploadVideos = multer({
+  storage: multer.memoryStorage(),
+
+  limits: {
+    fileSize: 100 * 1024 * 1024,
+    files: 30,
+  },
+
+  fileFilter: (req, file, cb) => {
+    if (file.mimetype.startsWith("video/")) {
+      cb(null, true);
+    } else {
+      cb(new Error("Only video files are allowed"));
+    }
+  },
+});
+
+app.post(
+  "/api/recorded-classes/upload",
+  verifyAdminOrStaff,
+  uploadVideos.single("video"),
+  async (req, res) => {
+    let uploadedVideo = null;
+
+    try {
+      const {
+        batchId,
+        title,
+        description,
+        module,
+        topic,
+        order
+      } = req.body;
+
+      if (!batchId || !title || !req.file) {
+        return res.status(400).json({
+          success: false,
+          message: "Batch, title and video are required"
+        });
+      }
+
+      if (!mongoose.Types.ObjectId.isValid(batchId)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid batch ID"
+        });
+      }
+
+      const batch = await Batch.findById(batchId);
+
+      if (!batch) {
+        return res.status(404).json({
+          success: false,
+          message: "Batch not found"
+        });
+      }
+
+      // Upload to Cloudinary
+      uploadedVideo = await uploadRecordedClassToCloudinary(
+        req.file.buffer
+      );
+
+      const recordedClass = await RecordedClass.create({
+        title,
+        description: description || "",
+        batchId: batch._id,
+        course: batch.course,
+        module: module || "",
+        topic: topic || "",
+        videoUrl: uploadedVideo.secure_url,
+        cloudinaryPublicId: uploadedVideo.public_id,
+        duration: uploadedVideo.duration || 0,
+        thumbnail: uploadedVideo.thumbnail_url || "",
+        order: Number(order) || 0,
+        isPublished: true
+      });
+
+      res.status(201).json({
+        success: true,
+        message: "Recorded class uploaded successfully",
+        data: recordedClass
+      });
+
+    } catch (error) {
+
+      if (uploadedVideo?.public_id) {
+        await Cloudinary.uploader.destroy(
+          uploadedVideo.public_id,
+          { resource_type: "video" }
+        ).catch(() => {});
+      }
+
+      res.status(500).json({
+        success: false,
+        message: error.message
+      });
+    }
+  }
+);
+
+app.post(
+  "/api/recorded-classes/bulk",
+  verifyAdminOrStaff,
+  uploadVideos.array("videos", 30),
+  async (req, res) => {
+
+    try {
+      const { batchId, module, topic } = req.body;
+
+      if (!batchId || !mongoose.Types.ObjectId.isValid(batchId)) {
+        return res.status(400).json({
+          success: false,
+          message: "Valid batch ID is required"
+        });
+      }
+
+      if (!req.files || req.files.length === 0) {
+        return res.status(400).json({
+          success: false,
+          message: "Please select videos"
+        });
+      }
+
+      const batch = await Batch.findById(batchId);
+
+      if (!batch) {
+        return res.status(404).json({
+          success: false,
+          message: "Batch not found"
+        });
+      }
+
+      const uploadedClasses = [];
+      const failedClasses = [];
+
+      // Sequential upload to avoid excessive concurrent uploads
+      for (let i = 0; i < req.files.length; i++) {
+
+        const file = req.files[i];
+        let cloudVideo = null;
+
+        try {
+
+          cloudVideo = await uploadRecordedClassToCloudinary(
+            file.buffer
+          );
+
+          const originalTitle = file.originalname
+            .replace(/\.[^/.]+$/, "")
+            .replace(/[_-]+/g, " ")
+            .trim();
+
+          const savedClass = await RecordedClass.create({
+            title: originalTitle,
+            batchId: batch._id,
+            course: batch.course,
+            module: module || "",
+            topic: topic || "",
+            videoUrl: cloudVideo.secure_url,
+            cloudinaryPublicId: cloudVideo.public_id,
+            duration: cloudVideo.duration || 0,
+            thumbnail: cloudVideo.thumbnail_url || "",
+            order: i + 1,
+            isPublished: true
+          });
+
+          uploadedClasses.push(savedClass);
+
+        } catch (error) {
+
+          if (cloudVideo?.public_id) {
+            await Cloudinary.uploader.destroy(
+              cloudVideo.public_id,
+              { resource_type: "video" }
+            ).catch(() => {});
+          }
+
+          failedClasses.push({
+            filename: file.originalname,
+            error: error.message
+          });
+
+        }
+      }
+
+      res.status(200).json({
+        success: failedClasses.length === 0,
+        message: `${uploadedClasses.length} videos uploaded successfully`,
+        total: req.files.length,
+        uploaded: uploadedClasses.length,
+        failed: failedClasses.length,
+        uploadedClasses,
+        failedClasses
+      });
+
+    } catch (error) {
+
+      res.status(500).json({
+        success: false,
+        message: error.message
+      });
+
+    }
+  }
+);
+
+
+app.get(
+  "/api/recorded-classes/admin",
+  verifyAdminOrStaff,
+  async (req, res) => {
+    try {
+      const { batchId } = req.query;
+
+      const filter = {};
+
+      if (batchId) {
+        if (!mongoose.Types.ObjectId.isValid(batchId)) {
+          return res.status(400).json({
+            success: false,
+            message: "Invalid batch ID"
+          });
+        }
+
+        filter.batchId = batchId;
+      }
+
+      const classes = await RecordedClass.find(filter)
+        .populate("batchId", "name course")
+        .sort({ order: 1, createdAt: -1 });
+
+      res.json({
+        success: true,
+        total: classes.length,
+        data: classes
+      });
+
+    } catch (error) {
+      res.status(500).json({
+        success: false,
+        message: error.message
+      });
+    }
+  }
+);
+
+
+app.get(
+  "/api/recorded-classes/student",
+  studentAuth,
+  async (req, res) => {
+    try {
+
+      const student = req.student;
+
+      // Find student's assigned batches
+      const batches = await Batch.find({
+        students: student._id
+      }).select("_id name course");
+
+      const batchIds = batches.map(batch => batch._id);
+
+      // Find only published classes of assigned batches
+      const classes = await RecordedClass.find({
+        batchId: { $in: batchIds },
+        isPublished: true
+      })
+        .populate("batchId", "name course")
+        .sort({ order: 1, createdAt: 1 })
+        .lean();
+
+      // Find student's progress
+      const progressRecords = await ClassProgress.find({
+        studentId: student._id
+      }).lean();
+
+      const progressMap = new Map(
+        progressRecords.map(item => [
+          item.recordedClassId.toString(),
+          item
+        ])
+      );
+
+      const result = classes.map(item => {
+
+        const progress = progressMap.get(item._id.toString());
+
+        return {
+          ...item,
+
+          progress: progress
+            ? {
+                watchedDuration: progress.watchedDuration,
+                lastWatchedPosition: progress.lastWatchedPosition,
+                completed: progress.completed,
+                completedAt: progress.completedAt
+              }
+            : {
+                watchedDuration: 0,
+                lastWatchedPosition: 0,
+                completed: false,
+                completedAt: null
+              }
+        };
+
+      });
+
+      res.json({
+        success: true,
+        student: {
+          id: student._id,
+          name: student.name
+        },
+        totalBatches: batches.length,
+        totalClasses: result.length,
+        data: result
+      });
+
+    } catch (error) {
+
+      res.status(500).json({
+        success: false,
+        message: error.message
+      });
+
+    }
+  }
+);
+
+app.post(
+  "/api/class-progress",
+  studentAuth,
+  async (req, res) => {
+    try {
+
+      const { recordedClassId, currentTime } = req.body;
+
+      if (
+        !mongoose.Types.ObjectId.isValid(recordedClassId) ||
+        !Number.isFinite(currentTime) ||
+        currentTime < 0
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid progress details"
+        });
+      }
+
+      const recordedClass = await RecordedClass.findOne({
+        _id: recordedClassId,
+        isPublished: true
+      });
+
+      if (!recordedClass) {
+        return res.status(404).json({
+          success: false,
+          message: "Recorded class not found"
+        });
+      }
+
+      // Verify student belongs to this class's batch
+      const batch = await Batch.findOne({
+        _id: recordedClass.batchId,
+        students: req.student._id
+      });
+
+      if (!batch) {
+        return res.status(403).json({
+          success: false,
+          message: "You are not authorized to watch this class"
+        });
+      }
+
+      const position = Math.min(
+        currentTime,
+        recordedClass.duration || currentTime
+      );
+
+      const completed =
+        recordedClass.duration > 0 &&
+        position >= recordedClass.duration * 0.90;
+
+      const update = {
+        $set: {
+          lastWatchedPosition: position,
+          lastWatchedAt: new Date()
+        },
+        $max: {
+          watchedDuration: position
+        }
+      };
+
+      if (completed) {
+        update.$set.completed = true;
+        update.$set.completedAt = new Date();
+      }
+
+      const progress = await ClassProgress.findOneAndUpdate(
+        {
+          studentId: req.student._id,
+          recordedClassId: recordedClass._id
+        },
+        update,
+        {
+          new: true,
+          upsert: true,
+          runValidators: true,
+          setDefaultsOnInsert: true
+        }
+      );
+
+      res.json({
+        success: true,
+        message: "Progress saved",
+        data: progress
+      });
+
+    } catch (error) {
+      res.status(500).json({
+        success: false,
+        message: error.message
+      });
+    }
+  }
+);
+
+app.put(
+  "/api/recorded-classes/update/:id",
+  verifyAdminOrStaff,
+  uploadVideos.single("video"),
+  async (req, res) => {
+    let newUploadedVideo = null;
+
+    try {
+      const { id } = req.params;
+
+      if (!mongoose.Types.ObjectId.isValid(id)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid class ID"
+        });
+      }
+
+      const recordedClass = await RecordedClass.findById(id);
+
+      if (!recordedClass) {
+        return res.status(404).json({
+          success: false,
+          message: "Recorded class not found"
+        });
+      }
+
+      const {
+        title,
+        description,
+        batchId,
+        module,
+        topic,
+        order,
+        isPublished
+      } = req.body;
+
+      // Update batch if provided
+      if (batchId !== undefined) {
+
+        if (!mongoose.Types.ObjectId.isValid(batchId)) {
+          return res.status(400).json({
+            success: false,
+            message: "Invalid batch ID"
+          });
+        }
+
+        const batch = await Batch.findById(batchId);
+
+        if (!batch) {
+          return res.status(404).json({
+            success: false,
+            message: "Batch not found"
+          });
+        }
+
+        recordedClass.batchId = batch._id;
+        recordedClass.course = batch.course;
+      }
+
+      if (title !== undefined) {
+        if (!title.trim()) {
+          return res.status(400).json({
+            success: false,
+            message: "Title cannot be empty"
+          });
+        }
+
+        recordedClass.title = title.trim();
+      }
+
+      if (description !== undefined) {
+        recordedClass.description = description;
+      }
+
+      if (module !== undefined) {
+        recordedClass.module = module;
+      }
+
+      if (topic !== undefined) {
+        recordedClass.topic = topic;
+      }
+
+      if (order !== undefined) {
+        recordedClass.order = Number(order);
+      }
+
+      if (isPublished !== undefined) {
+        recordedClass.isPublished = isPublished === "true" ||
+          isPublished === true;
+      }
+
+      // Replace video if new video selected
+      if (req.file) {
+
+        newUploadedVideo =
+          await uploadRecordedClassToCloudinary(req.file.buffer);
+
+        const oldPublicId = recordedClass.cloudinaryPublicId;
+
+        recordedClass.videoUrl = newUploadedVideo.secure_url;
+        recordedClass.cloudinaryPublicId = newUploadedVideo.public_id;
+        recordedClass.duration = newUploadedVideo.duration || 0;
+        recordedClass.thumbnail =
+          newUploadedVideo.thumbnail_url || "";
+
+        // Reset existing student progress when video is replaced
+        await ClassProgress.deleteMany({
+          recordedClassId: recordedClass._id
+        });
+
+        // Delete old Cloudinary video after successful DB save
+        await recordedClass.save();
+
+        if (oldPublicId) {
+          Cloudinary.uploader.destroy(oldPublicId, {
+            resource_type: "video"
+          }).catch(console.error);
+        }
+
+      } else {
+        await recordedClass.save();
+      }
+
+      res.json({
+        success: true,
+        message: "Recorded class updated successfully",
+        data: recordedClass
+      });
+
+    } catch (error) {
+
+      if (newUploadedVideo?.public_id) {
+        await Cloudinary.uploader.destroy(
+          newUploadedVideo.public_id,
+          { resource_type: "video" }
+        ).catch(() => {});
+      }
+
+      res.status(500).json({
+        success: false,
+        message: error.message
+      });
+    }
+  }
+);
+
+app.delete(
+  "/api/recorded-classes/delete/:id",
+  verifyAdminOrStaff,
+  async (req, res) => {
+    try {
+
+      const { id } = req.params;
+
+      if (!mongoose.Types.ObjectId.isValid(id)) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid class ID"
+        });
+      }
+
+      const recordedClass = await RecordedClass.findById(id);
+
+      if (!recordedClass) {
+        return res.status(404).json({
+          success: false,
+          message: "Recorded class not found"
+        });
+      }
+
+      // Delete video from Cloudinary
+      if (recordedClass.cloudinaryPublicId) {
+
+        const cloudResult = await Cloudinary.uploader.destroy(
+          recordedClass.cloudinaryPublicId,
+          {
+            resource_type: "video",
+            invalidate: true
+          }
+        );
+
+        if (
+          cloudResult.result !== "ok" &&
+          cloudResult.result !== "not found"
+        ) {
+          return res.status(500).json({
+            success: false,
+            message: "Cloudinary video could not be deleted",
+            cloudResult
+          });
+        }
+      }
+
+      // Delete student progress
+      await ClassProgress.deleteMany({
+        recordedClassId: recordedClass._id
+      });
+
+      // Delete MongoDB record
+      await RecordedClass.findByIdAndDelete(id);
+
+      res.json({
+        success: true,
+        message: "Recorded class and video deleted successfully"
+      });
+
+    } catch (error) {
+
+      res.status(500).json({
+        success: false,
+        message: error.message
+      });
+
+    }
+  }
+);
+
+
+app.patch(
+  "/api/recorded-classes/toggle-status/:id",
+  verifyAdminOrStaff,
+  async (req, res) => {
+    try {
+
+      const recordedClass = await RecordedClass.findById(
+        req.params.id
+      );
+
+      if (!recordedClass) {
+        return res.status(404).json({
+          success: false,
+          message: "Recorded class not found"
+        });
+      }
+
+      recordedClass.isPublished = !recordedClass.isPublished;
+
+      await recordedClass.save();
+
+      res.json({
+        success: true,
+        message: recordedClass.isPublished
+          ? "Class published successfully"
+          : "Class unpublished successfully",
+        data: recordedClass
+      });
+
+    } catch (error) {
+
+      res.status(500).json({
+        success: false,
+        message: error.message
+      });
+
+    }
+  }
+);
 
 app.post(
   "/send-student-admit-card",
