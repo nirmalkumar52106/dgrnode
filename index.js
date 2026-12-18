@@ -316,6 +316,7 @@ app.get(
 );
 
 
+
 app.post(
   "/api/recorded-classes/upload-signature",
   verifyAdminOrStaff,
@@ -323,27 +324,29 @@ app.post(
     try {
       const timestamp = Math.round(Date.now() / 1000);
 
+      // Only sign the parameters sent to Cloudinary
       const params = {
-        timestamp,
         folder: "jdb-recorded-classes",
-        resource_type: "video"
+        timestamp: timestamp
       };
 
-      const signature =
-        Cloudinary.utils.api_sign_request(
-          params,
-          "Oaj50qXAeArtlUFA9aQCB6fcPLo"
-        );
+      const signature = Cloudinary.utils.api_sign_request(
+        params,
+        "Oaj50qXAeArtlUFA9aQCB6fcPLo"
+      );
 
-      res.json({
+      res.status(200).json({
         success: true,
         timestamp,
         signature,
         cloudName: "dkq9lkfkr",
         apiKey: "568332969428178",
-        folder: params.folder
+        folder: "jdb-recorded-classes"
       });
+
     } catch (error) {
+      console.error("Cloudinary Signature Error:", error);
+
       res.status(500).json({
         success: false,
         message: error.message
@@ -351,6 +354,7 @@ app.post(
     }
   }
 );
+
 
 app.get(
   "/api/recorded-classes/student",
