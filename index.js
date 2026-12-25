@@ -4837,6 +4837,8 @@ app.patch(
 
 app.use("/api/college",  require("./routes/collegePortal"));
 
+app.use("/api/tasks", require("./routes/taskRoutes"));
+
 
 
 

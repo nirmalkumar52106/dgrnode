@@ -7,7 +7,7 @@ const AdminuserSchema = new mongoose.Schema({
   mobile: String,
 
   role: {
-    type: String,
+    type: String, 
     enum: ["admin", "subadmin"],
     default: "subadmin"
   },
