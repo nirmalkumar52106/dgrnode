@@ -1,13 +1,7 @@
-
 const express = require("express");
 const router = express.Router();
 
 const verifyAdminOrStaff = require("../middlewares/bothverify");
-
-const {
-  requireAdmin,
-  requireStaff
-} = require("../middlewares/requireAdmin");
 
 const {
   createTask,
@@ -16,117 +10,30 @@ const {
   getSingleTask,
   editTask,
   deleteTask,
-  getMyTasks,
-  startTask,
-  submitTask,
   approveTask,
   declineTask,
-  getDateWiseTasks
+  getMyTasks,
+  getDateWiseTasks,
+  startTask,
+  submitTask
 } = require("../controllers/taskController");
 
-// =================================
 // ADMIN ROUTES
-// =================================
+router.post("/create", verifyAdminOrStaff, createTask);
+router.post("/assign", verifyAdminOrStaff, assignTask);
+router.get("/all", verifyAdminOrStaff, getAllTasks);
+router.put("/edit/:id", verifyAdminOrStaff, editTask);
+router.delete("/delete/:id", verifyAdminOrStaff, deleteTask);
+router.put("/approve/:id", verifyAdminOrStaff, approveTask);
+router.put("/decline/:id", verifyAdminOrStaff, declineTask);
 
-// Create task
-router.post(
-  "/create",
-  verifyAdminOrStaff,
-  requireAdmin,
-  createTask
-);
-
-// Assign task to single/multiple staff
-router.post(
-  "/assign",
-  verifyAdminOrStaff,
-  requireAdmin,
-  assignTask
-);
-
-// Get all tasks
-router.get(
-  "/all",
-  verifyAdminOrStaff,
-  requireAdmin,
-  getAllTasks
-);
-
-// Get single task
-router.get(
-  "/:id",
-  verifyAdminOrStaff,
-  requireAdmin,
-  getSingleTask
-);
-
-// Edit task
-router.put(
-  "/edit/:id",
-  verifyAdminOrStaff,
-  requireAdmin,
-  editTask
-);
-
-// Delete task
-router.delete(
-  "/delete/:id",
-  verifyAdminOrStaff,
-  requireAdmin,
-  deleteTask
-);
-
-// Approve task
-router.put(
-  "/approve/:id",
-  verifyAdminOrStaff,
-  requireAdmin,
-  approveTask
-);
-
-// Decline task
-router.put(
-  "/decline/:id",
-  verifyAdminOrStaff,
-  requireAdmin,
-  declineTask
-);
-
-
-// =================================
 // STAFF ROUTES
-// =================================
+router.get("/my-tasks", verifyAdminOrStaff, getMyTasks);
+router.get("/my-tasks/date", verifyAdminOrStaff, getDateWiseTasks);
+router.put("/start/:id", verifyAdminOrStaff, startTask);
+router.put("/submit/:id", verifyAdminOrStaff, submitTask);
 
-// My tasks
-router.get(
-  "/my-tasks",
-  verifyAdminOrStaff,
-  requireStaff,
-  getMyTasks
-);
-
-// Date-wise tasks
-router.get(
-  "/my-tasks/date",
-  verifyAdminOrStaff,
-  requireStaff,
-  getDateWiseTasks
-);
-
-// Start task
-router.put(
-  "/start/:id",
-  verifyAdminOrStaff,
-  requireStaff,
-  startTask
-);
-
-// Submit task
-router.put(
-  "/submit/:id",
-  verifyAdminOrStaff,
-  requireStaff,
-  submitTask
-);
+// LAST ROUTE
+router.get("/:id", verifyAdminOrStaff, getSingleTask);
 
 module.exports = router;
